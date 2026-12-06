@@ -34,6 +34,7 @@ where they are, and where to add code without breaking the design.
 │   agent/providers.py                                       │
 │   WeatherProvider  ← OpenMeteoWeatherProvider              │
 │   LLMProvider      ← OllamaProvider                        │
+│   agent/cache.py   — CachingWeatherProvider (Redis)        │
 ├─────────────────────────────────────────────────────────────┤
 │ Data source                                                │
 │   weather_forecast.py — Open-Meteo + pandas analysis        │
@@ -52,6 +53,7 @@ nothing about FastAPI, httpx, Ollama or Open-Meteo; they only know the ports in
 | `agent/config.py` | `Settings` — validated, frozen runtime configuration. |
 | `agent/schemas.py` | Weather domain models, tool-call models, `ToolResult`, `AgentResult`. |
 | `agent/providers.py` | `WeatherProvider`/`LLMProvider` protocols, adapter implementations, domain exceptions. |
+| `agent/cache.py` | `CachingWeatherProvider` decorator and the small Redis cache adapter behind it. |
 | `agent/tools.py` | `Tool` protocol, `ToolRegistry`, `WeatherTool`, compact text rendering for the model. |
 | `agent/runner.py` | Provider-agnostic tool loop, duplicate-call protection, empty-answer recovery. |
 | `api/schemas.py` | Request models (`WeatherQuery`, `AgentRequest`) and response wrappers. |
@@ -68,11 +70,18 @@ nothing about FastAPI, httpx, Ollama or Open-Meteo; they only know the ports in
 client
   → router (WeatherQuery validation)
   → WeatherProviderDep            (from app.state)
-  → OpenMeteoWeatherProvider.forecast()
-  → asyncio.to_thread(get_weather)   (requests + pandas off the event loop)
-  → WeatherResponse.model_validate() (contract enforcement)
+  → CachingWeatherProvider.forecast()   (when CACHE_ENABLED)
+      → Redis GET (hit → validate → return)
+      → OpenMeteoWeatherProvider.forecast()
+      → asyncio.to_thread(get_weather)   (requests + pandas off the event loop)
+      → WeatherResponse.model_validate() (contract enforcement)
+      → Redis SET (TTL from CACHE_TTL_S)
   → JSON response
 ```
+
+Cache lookups are keyed by normalised location + period and versioned
+(`weather:v1:...`). A Redis outage, timeout or malformed entry is logged and
+treated as a miss, so requests still work without the cache.
 
 Any failure becomes a domain exception (`PlaceNotFoundError`,
 `WeatherUpstreamError`) and is converted to `404`/`502` by the app-level
@@ -111,6 +120,7 @@ model. The full structured data is still available to HTTP clients through
 | Factory | `create_app(settings)` | One place to assemble the object graph. |
 | Composition root | lifespan in `api/main.py` | Owns singleton clients and shutdown. |
 | Adapter (sync → async) | `OpenMeteoWeatherProvider` | Uses `asyncio.to_thread` for blocking pandas/requests code. |
+| Decorator | `CachingWeatherProvider` | Adds caching around the weather port without changing callers. |
 | Dependency injection | `Depends` + `app.state` | Tests override providers without monkeypatching. |
 | DTO / contract | Pydantic models in `agent/schemas.py` | Validate upstream data and tool arguments at the boundary. |
 
@@ -137,8 +147,12 @@ model. The full structured data is still available to HTTP clients through
   identical arguments are short-circuited to avoid loops.
 - Ollama serialises generation internally, so concurrent agent requests queue
   at the model. Add a semaphore/queue if you need explicit backpressure.
-- There is no response cache. A cache belongs behind `WeatherProvider`
-  (decorator around the port), never inside routers.
+- Forecasts are cached in Redis behind the `WeatherProvider` port (decorator
+  around the adapter), never inside routers. Keys are normalised and versioned,
+  and the TTL is configurable with `CACHE_TTL_S`.
+- Redis is optional at runtime: cache reads/writes fail open to the upstream
+  call using a short `REDIS_TIMEOUT_S`, so an unavailable cache cannot take the
+  API down.
 
 ## Error model
 
@@ -168,7 +182,8 @@ it. Only add an API test when the HTTP contract changes.
 
 - No authentication or rate limiting; intended for local/trusted use.
 - No streaming (`/agent/ask` returns once the model finishes).
-- No caching of forecasts or geocoding results.
+- Forecast/geocoding responses are cached; errors and `no place found` results
+  are not cached.
 - `month` means 16 days, the Open-Meteo hourly limit.
 - One Ollama model and one weather source are wired by default; both are
   replaceable through the ports.

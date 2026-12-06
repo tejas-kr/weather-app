@@ -26,9 +26,11 @@ Ships as a CLI, a FastAPI HTTP API, and a React UI.
 ## Quickstart
 
 Prerequisites: Python 3.14+, [uv](https://docs.astral.sh/uv/), and Ollama with
-tool calling support.
+tool calling support. Forecasts are cached in Redis; run a local Redis server
+(or set `CACHE_ENABLED=0`).
 
 ```bash
+redis-server                       # or: docker run -p 6379:6379 redis
 ollama pull qwen3:4b
 uv sync
 
@@ -84,6 +86,7 @@ src/backend/
 │   ├── config.py           # Settings (Pydantic, env-loaded)
 │   ├── schemas.py          # domain + tool-call models
 │   ├── providers.py        # WeatherProvider / LLMProvider ports + adapters
+│   ├── cache.py            # Redis read-through cache decorator
 │   ├── tools.py            # Tool protocol, ToolRegistry, WeatherTool
 │   └── runner.py           # AgentRunner: the tool-calling loop
 └── api/                    # HTTP layer
@@ -110,6 +113,10 @@ points.
 | `LLM_MAX_TOKENS` | `3072` | Per-turn generation cap |
 | `LLM_NUM_CTX` | `8192` | Context window |
 | `AGENT_MAX_STEPS` | `4` | Max tool-calling turns |
+| `CACHE_ENABLED` | `1` | `0` disables the Redis forecast cache |
+| `REDIS_URL` | `redis://localhost:6379/0` | Redis connection URL |
+| `CACHE_TTL_S` | `900` | Forecast cache lifetime in seconds |
+| `REDIS_TIMEOUT_S` | `1.0` | Redis connect/read timeout; failures fall back to upstream |
 | `API_PREFIX` | `/api/v1` | Route prefix |
 | `CORS_ORIGINS` | `*` | Comma-separated allowlist |
 | `HOST` / `PORT` | `0.0.0.0` / `8000` | `uv run weather-api` bind address |

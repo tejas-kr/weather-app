@@ -1,8 +1,13 @@
 """HTTP contract tests using fake providers (no network, no Ollama)."""
 
+from fastapi.testclient import TestClient
+
+from backend.agent.cache import CachingWeatherProvider
+from backend.agent.config import Settings
 from backend.agent.providers import PlaceNotFoundError, WeatherUpstreamError
 from backend.agent.schemas import Period
 from backend.api.dependencies import get_weather_provider
+from backend.api.main import create_app
 from tests.fakes import FakeWeatherProvider
 
 
@@ -11,6 +16,22 @@ def test_health(client):
 
     assert response.status_code == 200
     assert response.json() == {"status": "ok"}
+
+
+def test_app_wraps_weather_provider_with_redis_cache():
+    app = create_app(Settings(cache_enabled=True))
+
+    with TestClient(app):
+        assert app.state.cache is not None
+        assert isinstance(app.state.weather_provider, CachingWeatherProvider)
+
+
+def test_cache_can_be_disabled():
+    app = create_app(Settings(cache_enabled=False))
+
+    with TestClient(app):
+        assert app.state.cache is None
+        assert not isinstance(app.state.weather_provider, CachingWeatherProvider)
 
 
 def test_weather_success(client, weather_provider):

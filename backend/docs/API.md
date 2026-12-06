@@ -290,6 +290,4 @@ generated clients stay in sync with the implementation.
 |---|---|---|
 | [Open-Meteo](https://open-meteo.com/) | Geocoding and forecast | Free, no key. Requests retry transient `429`/`5xx` up to 3 attempts. |
 | [Ollama](http://localhost:11434) | Qwen3 chat + tool calls | Must be running locally with the configured model pulled. |
-
-There is no caching layer; every request fetches fresh data. If you add one,
-keep it behind the `WeatherProvider` port so the API layer is unaffected.
+| [Redis](https://redis.io/) | Forecast response cache | Optional at runtime; failures fall back to Open-Meteo. Configure with `REDIS_URL`, `CACHE_TTL_S` and `CACHE_ENABLED`. |

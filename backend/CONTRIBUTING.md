@@ -13,6 +13,7 @@ project, and [docs/API.md](docs/API.md) for the HTTP contract.
 | Python | 3.14+ | `requires-python` in `pyproject.toml` |
 | [uv](https://docs.astral.sh/uv/) | 0.13+ | dependency + environment management |
 | [Ollama](https://ollama.com/) | 0.40+ | local model runtime |
+| [Redis](https://redis.io/) | 7+ | forecast response cache |
 | `qwen3:4b` | — | default model, supports tool calling |
 
 ```bash
@@ -49,6 +50,7 @@ src/backend/
 │   ├── config.py         # Settings
 │   ├── schemas.py        # Pydantic models (domain + tool calls)
 │   ├── providers.py      # ports + Open-Meteo/Ollama adapters
+│   ├── cache.py          # Redis read-through cache decorator
 │   ├── tools.py          # Tool protocol, registry, WeatherTool
 │   └── runner.py         # AgentRunner tool loop
 └── api/                  # HTTP layer

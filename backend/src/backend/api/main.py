@@ -9,12 +9,14 @@ from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
+from ..agent.cache import CachingWeatherProvider, RedisCache
 from ..agent.config import Settings
 from ..agent.providers import (
     LLMError,
     OllamaProvider,
     OpenMeteoWeatherProvider,
     PlaceNotFoundError,
+    WeatherProvider,
     WeatherUpstreamError,
 )
 from ..agent.runner import AgentRunner
@@ -37,7 +39,18 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         llm = OllamaProvider(settings)
-        weather_provider = OpenMeteoWeatherProvider()
+        weather_provider: WeatherProvider = OpenMeteoWeatherProvider()
+        cache = (
+            RedisCache.from_url(
+                settings.redis_url, timeout_s=settings.redis_timeout_s
+            )
+            if settings.cache_enabled
+            else None
+        )
+        if cache is not None:
+            weather_provider = CachingWeatherProvider(
+                weather_provider, cache, ttl_s=settings.cache_ttl_s
+            )
         agent_runner = AgentRunner(
             llm,
             ToolRegistry([WeatherTool(weather_provider)]),
@@ -46,12 +59,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
         app.state.settings = settings
         app.state.llm_provider = llm
+        app.state.cache = cache
         app.state.weather_provider = weather_provider
         app.state.agent_runner = agent_runner
         try:
             yield
         finally:
             await llm.aclose()
+            if cache is not None:
+                await cache.aclose()
 
     app = FastAPI(
         title=settings.api_title,
